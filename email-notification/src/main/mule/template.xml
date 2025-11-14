@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:email="http://www.mulesoft.org/schema/mule/email"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/email http://www.mulesoft.org/schema/mule/email/current/mule-email.xsd
+      http://www.mulesoft.org/schema/mule/file http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+      http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+
+    <!-- HTTP Listener Configuration -->
+    <http:listener-config name="HTTP_Listener_config12" doc:name="HTTP Listener config">
+        <http:listener-connection host="0.0.0.0" port="8081" />
+    </http:listener-config>
+
+    <!-- Email SMTP Configuration -->
+
+    <!-- File Configuration to read HTML template -->
+
+    <!-- Main Flow -->
+	<email:smtp-config name="Email_SMTP" doc:name="Email SMTP" doc:id="d1b1908d-1503-4f27-b34e-808414f74749" >
+		<email:smtp-connection host="smtp.office365.com" port="587" user="fahad.alikhan@prowesssoft.com" password="shzjkthwnrngkgnb" connectionTimeout="60" readTimeout="60" writeTimeout="60">
+			<email:properties >
+				<email:property key="mail.smtp.starttls.enable" value="true" />
+			</email:properties>
+		</email:smtp-connection>
+	</email:smtp-config>
+	<flow name="error-email-processing-flow" doc:id="77422ed3-cb17-40e2-8810-c75b534b4791">
+        <http:listener doc:name="Listener" config-ref="HTTP_Listener_config12" path="/send-error-email"/>
+        
+        <!-- Parse incoming JSON -->
+        <ee:transform doc:name="Extract Error Details">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    serviceName: payload.serviceName,
+    environment: payload.environment,
+    timestamp: (payload.timestamp * 1000) as DateTime {unit: "milliseconds"} as String {format: "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"},
+    errorType: payload.errorType,
+    errorMessage: payload.errorMessage,
+    errorSummary: payload.errorSummary,
+    errorId:payload.errorId,
+    sessionId:payload.sessionId,
+    rootCause:payload.rootCause,
+    solution1: {
+        instructions: payload.solution1.instructions,
+    },
+     solution2: {
+        instructions: payload.solution2.instructions,
+    },
+     solution3: {
+        instructions: payload.solution3.instructions,
+    }
+    }]]></ee:set-payload>
+            </ee:message>
+            <ee:variables>
+				<ee:set-variable variableName="errorDetails" ><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-variable>
+            
+</ee:variables>
+        </ee:transform>
+
+        <!-- Read HTML Email Template -->
+        
+        <!-- Debug: Log extracted error details -->
+		<logger level="INFO" doc:name="Log Error Details" message="#['Error Details: ' ++ write(vars.errorDetails, 'application/json')]"/>
+
+        <!-- Transform and populate HTML template -->
+        <ee:transform doc:name="Populate Email Template">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output text/plain
+// Read the HTML template from src/main/resources
+var htmlTemplate = readUrl('classpath://ui-email.html', 'text/plain')
+---
+htmlTemplate 
+    // Basic Details
+    replace "{{SERVICE_NAME}}" with payload.serviceName
+    replace "{{APP_ENV}}" with payload.environment
+    replace "{{TIMESTAMP}}" with payload.timestamp
+    replace "{{ERROR_TYPE}}" with payload.errorType
+    replace "{{ERROR_MESSAGE}}" with payload.errorMessage
+    replace "{{ERROR_ID}}" with payload.errorId
+    replace "{{SESSION_ID}}" with payload.sessionId
+    replace "{{ROOT_CAUSE}}" with payload.rootCause
+ 
+    // Solution 1 Fields
+    replace "{{SOLUTION1_INSTRUCTIONS}}" with payload.solution1.instructions
+    // Solution 2 Fields
+    replace "{{SOLUTION2_INSTRUCTIONS}}" with payload.solution2.instructions
+    // Solution 3 Fields
+    replace "{{SOLUTION3_INSTRUCTIONS}}" with payload.solution3.instructions]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+
+        <!-- Store HTML content in variable to avoid stream issues -->
+		<set-variable value="#[payload as String]" doc:name="Store HTML Content" variableName="emailHtmlContent"/>
+
+        <!-- Send Email -->
+        <email:send doc:name="Send Error Email" config-ref="Email_SMTP" fromAddress='#["fahad.alikhan@prowesssoft.com"]' subject='#["MuleSoft Application Error"]' toAddresses="#[['saivishwanadh.veerlapati@prowesssoft.com','Veerashivaji.nayineni@prowesssoft.com']]">
+            <email:body contentType="text/html">
+                <email:content><![CDATA[#[vars.emailHtmlContent]]]></email:content>
+            </email:body>
+        </email:send>
+
+        <!-- Success Response -->
+        <ee:transform doc:name="Success Response">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    status: "success",
+    message: "Error notification email sent successfully",
+    sentAt: now()
+}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+
+        <!-- Error Handler -->
+		<error-handler>
+            <on-error-continue type="ANY">
+                <logger level="ERROR" message="Failed to send error email: #[error.description]" />
+                <ee:transform doc:name="Error Response">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    status: "error",
+    message: "Failed to send error notification email",
+    error: error.description
+}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </on-error-continue>
+        </error-handler>
+    </flow>
+	<flow name="error-email-processing-dbflow" doc:id="5dc4bfc6-ffc9-42cc-b3e6-d4ebe2da24bf" >
+		<http:listener doc:name="Listener" doc:id="ba2ea54c-8c59-44f9-a242-cb35dcfd64f5" config-ref="HTTP_Listener_config12" path="/send-error-dbemail" />
+		<ee:transform doc:name="Extract Error Details" doc:id="3601a909-9907-46e4-995a-167ba86e5bc8" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    serviceName: payload.serviceName,
+    environment: payload.environment,
+    timestamp: (payload.timestamp * 1000) as DateTime {unit: "milliseconds"} as String {format: "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"},
+    errorType: payload.errorType,
+    errorMessage: payload.errorMessage,
+    errorId:payload.errorId,
+    solution:payload.solution
+ }]]></ee:set-payload>
+			</ee:message>
+			<ee:variables >
+				<ee:set-variable variableName="errorDetails" ><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" doc:name="Log Error Details" doc:id="d928895c-dd55-449f-9594-edf739f3598d" message="#['Error Details: ' ++ write(vars.errorDetails, 'application/json')]" />
+		<ee:transform doc:name="Populate Email Template" doc:id="33442a66-c140-4203-930c-13c77cedae2a" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+// Read the HTML template from src/main/resources
+var htmlTemplate = readUrl('classpath://vectorsol.html', 'text/plain')
+---
+htmlTemplate 
+    // Basic Details
+    replace "{{APPLICATION_NAME}}" with payload.serviceName
+    replace "{{APP_ENV}}" with payload.environment
+    replace "{{TIMESTAMP}}" with payload.timestamp
+    replace "{{ERROR_TYPE}}" with payload.errorType
+    replace "{{ERROR_SUMMARY}}" with payload.errorMessage
+    replace "{{ERROR_ID}}" with payload.errorId
+ 
+    // Solution 1 Fields
+    replace "{{CONFIRMED_INSTRUCTIONS}}" with payload.solution
+    ]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<set-variable value="#[payload as String]" doc:name="Store HTML Content" doc:id="1f0d8aa8-0bf8-40f4-8ffc-0f2cebe0d413" variableName="emailHtmlContent" />
+		<email:send doc:name="Send Error Email" doc:id="428834d3-1b3f-404c-8b70-684e944bacae" config-ref="Email_SMTP" fromAddress='#["fahad.alikhan@prowesssoft.com"]' subject='#["MuleSoft Application Error"]' toAddresses="#[['saivishwanadh.veerlapati@prowesssoft.com','Veerashivaji.nayineni@prowesssoft.com']]" >
+			<email:body contentType="text/html" >
+				<email:content ><![CDATA[#[vars.emailHtmlContent]]]></email:content>
+			</email:body>
+		</email:send>
+		<ee:transform doc:name="Success Response" doc:id="acc62937-1269-4bca-a407-d49b4aa93265" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    status: "success",
+    message: "Error notification email sent successfully",
+    sentAt: now()
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<error-handler >
+			<on-error-continue enableNotifications="true" logException="true" doc:name="On Error Continue" doc:id="9d0e2c3e-56aa-4a7d-9135-d5486dfa42c3" type="ANY" >
+				<logger level="ERROR" doc:name="Logger" doc:id="14463046-0466-4699-a897-7264ba165d94" message="Failed to send error email: #[error.description]" />
+				<ee:transform doc:name="Error Response" doc:id="e6e06b03-fce3-4afa-939e-fd405afd7d6f" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    status: "error",
+    message: "Failed to send error notification email",
+    error: error.description
+}]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+			</on-error-continue>
+		</error-handler>
+	</flow>
+
+</mule>

@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+ 
+  <!-- Serve feedback.html from src/main/resources -->
+	<flow name="load-static-ui-for-customsolutions">
+    <http:listener path="/exposeFeedBackUI-for-CustomeSolution" allowedMethods="GET" config-ref="HTTP_Listener_config">
+			<http:response >
+				<http:headers ><![CDATA[#[vars.outboundHeaders default {}]]]></http:headers>
+			</http:response>
+		</http:listener>
+		<logger level="INFO" doc:name="receivedCustomSolution" doc:id="58571734-1f83-4266-9612-462ad6ec09b9" message='#["received custom solution from ops team"]' />
+		<db:select doc:name="selectUsingSessionId" doc:id="4c60b41d-90ed-437e-b966-1a818f54ff50" config-ref="Database_Config">
+			<db:sql ><![CDATA[SELECT id,error_code FROM errorsolutiontable WHERE sessionid=:sessionid]]></db:sql>
+			<db:input-parameters ><![CDATA[#[{
+	"sessionid": attributes.queryParams.token
+}]]]></db:input-parameters>
+		</db:select>
+		<ee:transform doc:name="populateHtmlFile" doc:id="d8b5e5bc-a64f-45a9-a2e3-79337a86bf45" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+// Read the HTML template from src/main/resources
+var htmlTemplate = readUrl('classpath://feedback.html', 'text/plain')
+---
+htmlTemplate 
+    // Basic Details
+    replace "{{ERROR_ID}}" with (payload[0].id as String)
+    replace "{{ERROR_TYPE}}" with (payload[0].error_code as String)]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<!-- [STUDIO:"customSolutionTemplate"]<parse-template doc:name="customSolutionTemplate" doc:id="a01f0379-8a71-43dc-9761-de448b9c10cf" location="feedback.html"/> [STUDIO] -->
+		<ee:transform doc:name="customSoluton" doc:id="21889c23-d4f7-4a9c-87de-8259cff42b88" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+---
+payload]]></ee:set-payload>
+			</ee:message>
+			<ee:variables >
+				<ee:set-variable variableName="outboundHeaders" ><![CDATA[%dw 2.0
+output application/java
+---
+{
+	"content-type" : "text/html"
+}]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+  
+
+</flow>
+<flow name="load-static-ui-for-llmsolutions">
+    <http:listener config-ref="HTTP_Listener_config" path="/exposeFeedBackUI-for-solutionSelection" allowedMethods="GET">
+			<http:response >
+				<http:headers ><![CDATA[#[vars.outboundHeaders default {}]]]></http:headers>
+			</http:response>
+		</http:listener>
+		<logger level="INFO" doc:name="receivedLlmSolution" doc:id="a708adc6-9cfe-4abf-a853-9cdad99e44c2" message='#["received llm selected solution from ops team"]' />
+		<set-variable value='#[{&#10;	"token" : attributes.queryParams.token,&#10;	"solid" : attributes.queryParams.SOLUTION_ID&#10;}]' doc:name="storeQueryParams" doc:id="6a87cb18-7ffa-40eb-885e-834c329b491f" variableName="comingPayload"/>
+		<db:select doc:name="selectUsingSessionId" doc:id="497da422-847b-47c2-aa2d-c00b5cb1b2e3" config-ref="Database_Config">
+			<db:sql><![CDATA[SELECT * FROM errorsolutiontable WHERE sessionid=:sessionid]]></db:sql>
+			<db:input-parameters><![CDATA[#[{
+	"sessionid": attributes.queryParams.token
+}]]]></db:input-parameters>
+		</db:select>
+		<ee:transform doc:name="convertJson" doc:id="bff6a44e-0c8c-4039-99ed-bde7df2bde7b" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<ee:transform doc:name="Transform Message" doc:id="f4bdb948-1294-4a04-a175-205df563cc49">
+			<ee:message>
+			</ee:message>
+			<ee:variables >
+				<ee:set-variable variableName="dbPayload" ><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="solutionPayload" doc:id="f4cde6c3-2b22-4cf2-a910-259d9310112a">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="customSolution"><![CDATA[%dw 2.0
+output application/json
+
+var solutionKey = "solution" ++ vars.comingPayload.solid  // Creates "solution1"
+
+fun extractSolution(text: String, solutionNum: String) = do {
+    var pattern = solutionNum ++ "=\\{([^}]+(?:\\{[^}]*\\}[^}]*)*)\\}"
+    var matches = text scan pattern
+    ---
+    if (!isEmpty(matches)) 
+        matches[0][1] 
+    else null
+}
+
+fun parseSolutionContent(content: String) = 
+    if (content == null) null
+    else {
+        instructions: (content scan /instructions=([^,]+(?:,(?![a-zA-Z]+=)[^,]+)*)/)[0][1] default null,
+        target: (content scan /target=([^,]+)/)[0][1] default null,
+        risk: (content scan /risk=([^,}]+)/)[0][1] default null,
+        runtimeRestartRequired: (content scan /runtimeRestartRequired=([^,}]+)/)[0][1] default null,
+        dataRisk: (content scan /dataRisk=([^,}]+)/)[0][1] default null,
+        rollbackProcedure: (content scan /rollbackProcedure=([^,}]+)/)[0][1] default null,
+        validation: (content scan /validation=([^}]+)/)[0][1] default null
+    }
+---
+((payload map (item) -> {
+    error_code: item.error_code,
+    error_description: item.error_description,
+    solutions: {
+        solution1: parseSolutionContent(extractSolution(item.llm_solution, "solution1")),
+        solution2: parseSolutionContent(extractSolution(item.llm_solution, "solution2")),
+        solution3: parseSolutionContent(extractSolution(item.llm_solution, "solution3"))
+    }
+})[0].solutions)[solutionKey].instructions  // Use bracket notation with the dynamic key]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="populateHtmlFile" doc:id="a08c3712-8ed4-4bd9-ad90-a5d640fedb08" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+// Read the HTML template from src/main/resources
+var htmlTemplate = readUrl('classpath://llmSuggested-ui.html', 'text/plain')
+---
+htmlTemplate 
+    // Basic Details
+    replace "{{ERROR_ID}}" with (payload[0].id)
+    replace "{{ERROR_TYPE}}" with (payload[0].error_code as String)
+    replace "{{SOLUTION_TEXT}}" with (vars.customSolution)
+    replace "{{SOLUTION_ID}}" with (vars.comingPayload.solid)]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<!-- [STUDIO:"llmSolutionTemplate"]<parse-template doc:name="llmSolutionTemplate" doc:id="038e199f-b278-49c3-8770-fe2ac3991338" location="llmSuggested-ui.html"/> [STUDIO] -->
+		<ee:transform doc:name="llmSolution" doc:id="3c83d1ca-2f93-465a-a333-19c9a6ed2073" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+---
+payload]]></ee:set-payload>
+			</ee:message>
+			<ee:variables >
+				<ee:set-variable variableName="outboundHeaders" ><![CDATA[%dw 2.0
+output application/java
+---
+{
+	"content-type" : "text/html"
+}]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+  
+
+</flow>
+	<!-- [STUDIO:"load-static-ui-for-vectordbsolutions"]<flow name="load-static-ui-for-vectordbsolutions" doc:id="45e782e0-deba-4ab1-960a-cdfb74a4a923" >
+		<http:listener doc:name="Listener" doc:id="f8e75a6d-319e-4de7-bd6b-fca161f98f32" config-ref="HTTP_Listener_config" path="/exposeFeedBackUI-for-vectorDbSolution" allowedMethods="GET" >
+			<http:response >
+				<http:headers ><![CDATA[#[vars.outboundHeaders default {}&#93;&#93;&#93;></http:headers>
+			</http:response>
+		</http:listener>
+		<parse-template doc:name="Parse Template" doc:id="766b4330-6cf8-4358-8f19-597bef1ac435" location="vectorsol.html" />
+		<ee:transform doc:name="Transform Message" doc:id="3fc817b2-215c-4756-aab8-7a8fd99d4dc6" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+&#45;&#45;-
+payload&#93;&#93;></ee:set-payload>
+			</ee:message>
+			<ee:variables >
+				<ee:set-variable variableName="outboundHeaders" ><![CDATA[%dw 2.0
+output application/java
+&#45;&#45;-
+{
+	"content-type" : "text/html"
+}&#93;&#93;></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+	</flow> [STUDIO] -->
+ 
+
+</mule>
+
+

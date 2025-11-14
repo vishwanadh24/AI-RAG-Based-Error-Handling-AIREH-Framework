@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:email="http://www.mulesoft.org/schema/mule/email" xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:db="http://www.mulesoft.org/schema/mule/db" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/email http://www.mulesoft.org/schema/mule/email/current/mule-email.xsd">
+	<flow name="scheduler-flow" doc:id="cc0db777-67e0-4daf-87bd-de280381f9d3" >
+		<scheduler doc:name="Scheduler" doc:id="dcd97fe6-d793-4a68-a7fa-56be42c8a23a" >
+			<scheduling-strategy >
+				<fixed-frequency frequency="1" timeUnit="DAYS"/>
+			</scheduling-strategy>
+		</scheduler>
+		<db:select doc:name="checkRetryCountAndOpsSolution" doc:id="2fb21907-5e23-44a0-898d-4771a76c6fb9" config-ref="Database_Config">
+			<db:sql ><![CDATA[SELECT *
+FROM errorsolutiontable
+WHERE (ops_solution IS NULL OR ops_solution = '')
+  AND retry_count < 3;
+]]></db:sql>
+		</db:select>
+		<choice doc:name="Choice" doc:id="8ba12813-948d-453b-9c42-2ae74f97d9ae" >
+			<when expression="#[sizeOf(payload) &gt; 0]">
+				<foreach doc:name="For Each" doc:id="84061b2e-5b13-4425-9083-43cd5c3a1651" >
+					<set-variable value="#[payload]" doc:name="incomingPayload" doc:id="8ecc7118-a5f3-41a6-a53d-a25e68989971" variableName="incomingPayload"/>
+					<ee:transform doc:name="storeLlmSolution" doc:id="8f13528e-ff51-4919-a3d5-ed9fa5bd5788" >
+						<ee:message >
+							<ee:set-payload ><![CDATA[payload.llm_solution]]></ee:set-payload>
+						</ee:message>
+					</ee:transform>
+					<set-variable value='#[%dw 2.0&#10;input payload text/plain&#10;output application/json&#10;&#10;fun extractRootCause(text: String) = do {&#10;    var matches = text scan /rootCause=([^,]+(?:,(?!\s*solution\d+=)[^,])*)/&#10;    ---&#10;    if (!isEmpty(matches)) &#10;        trim(matches[0][1])&#10;    else null&#10;}&#10;&#10;fun extractSolution(text: String, solutionNum: String) = do {&#10;    // Match solution block - handles nested braces&#10;    var pattern = solutionNum ++ "=\\{instructions=([^}]*(?:\\{[^}]*\\}[^}]*)*?)(?:, steps=|\\})"&#10;    var matches = text scan pattern&#10;    ---&#10;    if (!isEmpty(matches))&#10;        trim(matches[0][1])&#10;    else null&#10;}&#10;&#10;---&#10;{&#10;    rootCause: extractRootCause(payload),&#10;    solution1: {&#10;        instructions: extractSolution(payload, "solution1")&#10;    },&#10;    solution2: {&#10;        instructions: extractSolution(payload, "solution2")&#10;    },&#10;    solution3: {&#10;        instructions: extractSolution(payload, "solution3")&#10;    }&#10;}]' doc:name="llmSolutionToJson" doc:id="517d8395-f637-4ff7-99e5-461081b19998" variableName="llmSuggestions" />
+					<ee:transform doc:name="emailPayload" doc:id="2f1f65eb-a1af-4031-8d45-94f199493439">
+						<ee:message>
+							<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "serviceName": vars.incomingPayload.application_name,
+  "environment": "Non Prod (This value need to change )",
+  "timestamp": vars.incomingPayload.error_timestamp default "2025-11-07T18:53:33.287Z",
+  "errorType": vars.incomingPayload.error_code,
+  "errorMessage": vars.incomingPayload.error_description,
+  "errorId": vars.incomingPayload.id,
+  "rootCause": vars.llmSuggestions.rootCause,
+  "solution1": {
+    "instructions": vars.llmSuggestions.solution1.instructions
+},
+  "solution2": {
+    "instructions": vars.llmSuggestions.solution2.instructions
+  },
+  "solution3": {
+    "instructions": vars.llmSuggestions.solution3.instructions
+  }
+ 
+ 
+}]]></ee:set-payload>
+						</ee:message>
+					</ee:transform>
+					<ee:transform doc:name="Populate Email Template" doc:id="ff0530f0-f8d3-4a56-8fc4-1da7f3d4921e">
+						<ee:message>
+							<ee:set-payload><![CDATA[%dw 2.0
+output text/plain
+// Read the HTML template from src/main/resources
+var htmlTemplate = readUrl('classpath://ui-email.html', 'text/plain')
+---
+htmlTemplate 
+    // Basic Details
+    replace "{{SERVICE_NAME}}" with vars.incomingPayload.application_name   
+    replace "{{APP_ENV}}" with payload.environment
+    replace "{{TIMESTAMP}}" with payload.timestamp
+    replace "{{ERROR_TYPE}}" with payload.errorType
+    replace "{{ERROR_MESSAGE}}" with payload.errorMessage
+    replace "{{ERROR_ID}}" with payload.errorId
+    replace "{{ROOT_CAUSE}}" with payload.rootCause
+ 
+    // Solution 1 Fields
+    replace "{{SOLUTION1_INSTRUCTIONS}}" with payload.solution1.instructions
+    // Solution 2 Fields
+    replace "{{SOLUTION2_INSTRUCTIONS}}" with payload.solution2.instructions
+    // Solution 3 Fields
+    replace "{{SOLUTION3_INSTRUCTIONS}}" with payload.solution3.instructions]]></ee:set-payload>
+						</ee:message>
+					</ee:transform>
+					<set-variable value="#[payload as String]" doc:name="Store HTML Content" doc:id="8fb120a0-b1c2-4c94-aec3-8fcf946ae136" variableName="emailHtmlContent" />
+					<email:send doc:name="Send Error Email" doc:id="f3d1f861-232f-4c06-a56c-48e1e61c00c6" config-ref="Email_SMTP" fromAddress='#["fahad.alikhan@prowesssoft.com"]' subject='#["⚠️ Reminder-" ++ ((vars.incomingPayload.retry_count + 1) as String) ++ ": Action Required - Submit Your Solution"]' toAddresses="#[['saivishwanadh.veerlapati@prowesssoft.com','Veerashivaji.nayineni@prowesssoft.com']]">
+						<email:body contentType="text/html">
+							<email:content><![CDATA[#[vars.emailHtmlContent]]]></email:content>
+						</email:body>
+					</email:send>
+					<logger level="INFO" doc:name="emailSendSuccessful" doc:id="897d96a3-80b2-4eb8-b062-29f28be946cc" message='#["email sent successfully"]'/>
+					<db:update doc:name="updateRetryCount" doc:id="db75869b-0200-4b91-932d-44dd769213ce" config-ref="Database_Config">
+						<db:sql ><![CDATA[UPDATE errorsolutiontable
+SET retry_count = retry_count + 1
+WHERE id = :id;]]></db:sql>
+						<db:input-parameters ><![CDATA[#[{
+	"id":vars.incomingPayload.id
+}]]]></db:input-parameters>
+					</db:update>
+					<logger level="INFO" doc:name="updateLogger" doc:id="54af4755-33f3-478f-98a2-a7fd56749ff3" message='#["retry count incremented from database successfully"]'/>
+				</foreach>
+			</when>
+			<otherwise >
+				<logger level="INFO" doc:name="respondLog" doc:id="3e349972-b1ae-40b1-a2aa-e4616cd8b653" message='#["all are responded"]'/>
+			</otherwise>
+		</choice>
+	</flow>
+</mule>

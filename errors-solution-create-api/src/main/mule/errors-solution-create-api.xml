@@ -1,0 +1,398 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq" xmlns:db="http://www.mulesoft.org/schema/mule/db"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:ms-vectors="http://www.mulesoft.org/schema/mule/ms-vectors" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/ms-vectors http://www.mulesoft.org/schema/mule/ms-vectors/current/mule-ms-vectors.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+http://www.mulesoft.org/schema/mule/anypoint-mq http://www.mulesoft.org/schema/mule/anypoint-mq/current/mule-anypoint-mq.xsd">
+	<ms-vectors:embedding-config name="MuleSoft_Vectors_Connector_Embedding_config" doc:name="MuleSoft Vectors Connector Embedding config" doc:id="750b7b3e-a403-40e8-939b-822e194bc519" >
+		<ms-vectors:hugging-face-connection apiKey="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" />
+	</ms-vectors:embedding-config>
+	<http:request-config name="HTTP_Request_configuration" doc:name="HTTP Request configuration" doc:id="f9c54995-86bf-4f07-88fc-d920660b13ee" basePath="/v1beta/models" >
+		<http:request-connection protocol="HTTPS" host="generativelanguage.googleapis.com" connectionIdleTimeout="600000" />
+	</http:request-config>
+	<flow name="check-vector-db" doc:id="8337ed19-2c35-46bd-abfa-12beedb8b58e" initialState="started">
+		<anypoint-mq:subscriber doc:name="Subscriber" doc:id="2ed9b2f8-6a95-4a03-ab54-3147d3307953" config-ref="Anypoint_MQ_Config" destination="MULESOFT-NONPROD-ERROR-LOGS-RAG"/>
+		<logger level="INFO" doc:name="receivedErrorRecord" doc:id="817da079-5840-4fcc-84d6-05f7d4aad1ee" message='#["recerived message from anypoint mq" ++ write(payload, "application/json")]'/>
+		<ee:transform doc:name="storeIncomingPayloadAndSetUuid" doc:id="39b2c8aa-65b2-4691-b6bb-48f7e8086fee">
+			<ee:message>
+			</ee:message>
+			<ee:variables>
+				<ee:set-variable variableName="incomingPayload"><![CDATA[payload]]></ee:set-variable>
+				<ee:set-variable variableName="sessionid"><![CDATA[uuid()]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<db:select doc:name="selectSolution" doc:id="5c179f76-4e9f-44e7-8030-47d9cc71cf5e" config-ref="Database_Config">
+			<db:sql ><![CDATA[SELECT id, ops_solution
+FROM errorsolutiontable
+WHERE error_description = :error_description
+  AND application_name = :application_name;
+]]></db:sql>
+			<db:input-parameters ><![CDATA[#[{
+	"error_description": vars.incomingPayload.description,
+	"application_name": vars.incomingPayload.applicationName
+}]]]></db:input-parameters>
+		</db:select>
+		<choice doc:name="Choice" doc:id="0c55da9c-eda5-410f-b28e-a56c5108025d" >
+			<when expression="#[sizeOf(payload) &gt; 0]">
+				<ee:transform doc:name="emailPayload" doc:id="02e7c0bb-807f-4eed-acc6-0a15c129f113" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "serviceName": vars.incomingPayload.applicationName,
+  "environment": "Non Prod (This value need to change )",
+  "timestamp": vars.incomingPayload.timestamp,
+  "errorType": vars.incomingPayload.code,
+  "errorMessage": vars.incomingPayload.description,
+  "errorId": payload[0].id ,
+  "solution": payload[0].ops_solution
+}]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<http:request method="POST" doc:name="email" doc:id="367cfae9-4578-4a3c-90b1-785c5e0477c3" url="https://llmsuggestions-email-report-7m6sb.rajrd4-1.usa-e1.cloudhub.io/send-error-dbemail"/>
+			</when>
+			<otherwise >
+				<ee:transform doc:name="embeddingInput" doc:id="5b9c0114-335f-43a4-9ccb-085b6572a1be" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+	"embed_input": (vars.incomingPayload.code as String) ++ " " ++ (vars.incomingPayload.description)
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<ms-vectors:embedding-generate-from-text embeddingModelName="google/embeddinggemma-300m" doc:name="[Embedding] Generate from text" doc:id="1c8746d2-7db8-4628-84e0-0160207f7c9a" config-ref="MuleSoft_Vectors_Connector_Embedding_config" >
+			<ms-vectors:inputs ><![CDATA[#[[payload.embed_input]]]]></ms-vectors:inputs>
+		</ms-vectors:embedding-generate-from-text>
+		<ee:transform doc:name="searchEmbeddingData" doc:id="a923641c-6f57-4e11-81a9-487ef1e6ba9e" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    "vector":payload.embeddings[0],
+    "filter": {
+    "must": [
+      {
+        "key": "error_code",
+        "match": { "value": vars.incomingPayload.code}
+      },
+      {
+        "key": "error_description",
+        "match": { "value": vars.incomingPayload.description}
+      }
+      
+    ]
+  },
+  "limit":3,
+  "with_payload":true
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<http:request method="POST" doc:name="searchVectorDb" doc:id="1b9414cc-8fca-450e-8cce-a08026bf0f80" url="https://3685e7cb-7aa6-4f87-8e9b-d3e8dc657aa9.us-west-1-0.aws.cloud.qdrant.io:6333/collections/error_solutions/points/search">
+			<http:headers ><![CDATA[#[output application/java
+---
+{
+	"api-key" : "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIn0.wnGxORv7F0MVOTW0LKxJb5d0uLUy2SGc6iFFVpx89-U",
+	"Content-Type" : "application/json"
+}]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="filterScore&gt;0.85" doc:id="41e25644-c0a9-4073-a9f7-4447932d4f81" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+(payload.result filter((item) -> item.score >= 0.85)) 
+
+]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<choice doc:name="checkVectorDbData" doc:id="55ccdf94-d7a6-48d1-92f0-a644cb085ef7" >
+			<when expression="#[sizeOf(payload) &gt; 0]">
+				<logger level="INFO" doc:name="errorMatch" doc:id="cdb5f811-2409-4eb7-8079-e0d96ebebdf6" message='#["incoming error details are matching with existing vector database data"]'/>
+				<ee:transform doc:name="Transform Message" doc:id="8707504c-994b-46da-b5b9-9b50d8e07e38">
+							<ee:message>
+								<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    solutions: "solution1: " ++ (payload[0].payload.text default "N/A") ++ " " ++ 
+               "solution2: " ++ (payload[1].payload.text default "N/A") ++ " " ++ 
+               "solution3: " ++ (payload[2].payload.text default "N/A")
+}]]></ee:set-payload>
+							</ee:message>
+						</ee:transform>
+						<ee:transform doc:name="Transform Message" doc:id="35f30bd0-3dc6-43f5-b555-78014b983f8f" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    "systemInstruction": {
+        "parts": [
+            {
+                "text": "You are an expert MuleSoft integration assistant specializing in error analysis and resolution.\n\nContext:\nA MuleSoft application encountered the following error.\n\nError Type: {{errorType}} // (e.g., HTTP Error, Database Error, SFTP Error)\nError Description: {{errorDescription}}\n\nThe following similar solutions were retrieved from the vector database (based on similarity ≥ 0.85):\n\n{{solutionsList}}\n\nYour task:\n1. Carefully analyze the given error type, description, and retrieved solutions.\n2. Summarize the root cause in a clear, technical explanation (1–2 lines).\n3. Combine and refine all retrieved solutions into clear, actionable step-by-step instructions.\n4. Output your response strictly in JSON format as shown below. Do not include any extra text, markdown, or explanation.\n\nExpected JSON output format (must match exactly):\n\n{\n  \"rootCause\": \"&lt;short explanation of why the error occurred&gt;\",\n  \"solution1\": {\n    \"instructions\": \"&lt;detailed step-by-step fix&gt;\"\n  },\n  \"solution2\": {\n    \"instructions\": \"&lt;detailed step-by-step fix&gt;\"\n  },\n  \"solution3\": {\n    \"instructions\": \"&lt;detailed step-by-step fix&gt;\"\n  }\n}\n\nNotes:\n- Include only as many solution objects as were provided in the input.\n- Keep instructions practical and MuleSoft-specific (e.g., Retry Scope, Error Handler, On Error Continue, Reconnection Strategy).\n- Do not add extra fields, headings, or text outside the JSON."
+            }
+        ]
+    },
+    "contents": [
+        {
+            "role": "user",
+            "parts": [
+                {
+                    "text": (vars.incomingPayload.code as String) ++ " " ++ (vars.incomingPayload.description as String) ++ (payload.solutions)
+                }
+            ]
+        }
+    ]
+}
+]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<http:request method="POST" doc:name="callLlmModel" doc:id="eca0730e-f31d-430b-95eb-d79f12f6d3d4" config-ref="HTTP_Request_configuration" path="/gemini-2.0-flash:generateContent" responseTimeout="60000" >
+					<http:query-params ><![CDATA[#[output application/java
+---
+{
+	"key" : "AIzaSyDouQUBHOV4XIumezWSs0c0v_GESFSQxxI"
+}]]]></http:query-params>
+					<http:response-validator >
+						<http:success-status-code-validator values="200" />
+					</http:response-validator>
+				</http:request>
+				<ee:transform doc:name="dbResponse" doc:id="0d9389c9-295a-4c14-aaee-e3d15d382f34" >
+					<ee:message />
+					<ee:variables >
+						<ee:set-variable variableName="vectorDbSuggestions" ><![CDATA[%dw 2.0
+output application/json
+ 
+var raw = payload.candidates[0].content.parts[0].text as String
+ 
+var cleaned = raw replace /```json/ with "" replace /```/ with ""
+ 
+---
+read(cleaned, "application/json")]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<ee:transform doc:name="Transform Message1" doc:id="d48246cf-26ff-4fb3-91f6-a1d580067278" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "serviceName": vars.incomingPayload.applicationName,
+  "environment": "Non Prod (This value need to change )",
+  "timestamp": vars.incomingPayload.timestamp,
+  "errorType": vars.incomingPayload.code,
+  "errorMessage": vars.incomingPayload.description,
+  "errorId": vars.id ,
+  "rootCause": vars.vectorDbSuggestions.rootCause,
+  "solution1": {
+    "instructions": vars.vectorDbSuggestions.solution1.instructions 
+},
+  "solution2": {
+    "instructions": vars.vectorDbSuggestions.solution2.instructions default ""
+  },
+  "solution3": {
+    "instructions": vars.vectorDbSuggestions.solution3.instructions default ""
+  }
+ 
+ 
+}]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<http:request method="POST" doc:name="emailNotification" doc:id="dee199d8-2653-4519-aa92-163b59244484" url="https://llmsuggestions-email-report-7m6sb.rajrd4-1.usa-e1.cloudhub.io/send-error-email" />
+			
+</when>
+			<otherwise >
+				<logger level="INFO" doc:name="errorNotMatch" doc:id="ac5d72c7-8ddf-48eb-862f-1e74fd2b5929" message='#["incoming error details are not matching with existing vector database data, So calling LLM"]' />
+				<flow-ref doc:name="llm-response-flow" doc:id="f53d15dd-5936-43b0-a0e6-c9ee2432a65a" name="llm-response-flow"/>
+			</otherwise>
+		</choice>
+			</otherwise>
+		</choice>
+	</flow>
+	<sub-flow name="llm-response-flow" doc:id="f6dffe85-c962-4ad7-ae59-70aec0e4dfaa">
+		<set-variable value="#[readUrl(&quot;classpath://llmprompt.txt&quot;,'text/plain')]" doc:name="Set Variable" doc:id="a45c7c36-5e1a-4aba-a378-bba185c46bff" variableName="prompt"/>
+		<ee:transform doc:name="llmPayload" doc:id="135f5d2f-6c94-406e-907a-0f325510b91b" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    "systemInstruction": {
+        "parts": [
+            {
+            	"text" : vars.prompt
+			}
+
+        ]
+    },
+    "contents": [
+        {
+            "role": "user",
+            "parts": [
+                {
+                	"text": (vars.incomingPayload.code as String) ++ (vars.incomingPayload.description as String) 
+                }
+            ]
+        }
+    ]
+}
+ ]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<until-successful maxRetries="3" doc:name="Until Successful" doc:id="7a044741-f246-4c95-a97a-7750b4e004d1" >
+			<http:request method="POST" doc:name="callLlmModel" doc:id="4a615925-4652-4cda-a269-9c97cc03d507" config-ref="HTTP_Request_configuration" path="/gemini-2.0-flash:generateContent" responseTimeout="60000">
+			<http:query-params><![CDATA[#[output application/java
+---
+{
+	"key" : "AIzaSyDouQUBHOV4XIumezWSs0c0v_GESFSQxxI"
+}]]]></http:query-params>
+			<http:response-validator>
+				<http:success-status-code-validator values="200" />
+			</http:response-validator>
+		</http:request>
+		</until-successful>
+		<ee:transform doc:name="llmResponse" doc:id="a6b61a6c-7954-414a-9d61-61d641c2b4d9">
+			<ee:message>
+			</ee:message>
+			<ee:variables>
+				<ee:set-variable variableName="llmSuggestions" ><![CDATA[%dw 2.0
+output application/json
+ 
+var raw = payload.candidates[0].content.parts[0].text as String
+ 
+var cleaned = raw replace /```json/ with "" replace /```/ with ""
+ 
+---
+read(cleaned, "application/json")]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" doc:name="retrievedLlmSolution" doc:id="4c398de8-9f96-4835-8e11-dc6a7e8e8804" message='#["retrieved LLM Solutions"]'/>
+		<db:insert doc:name="insertErrorDataToDb" doc:id="06c056a8-e203-4d4b-a050-9f73fd0472d9" config-ref="Database_Config" autoGenerateKeys="true">
+			<db:sql><![CDATA[INSERT INTO errorsolutiontable (
+    application_name,
+    error_code,
+    error_description,
+    sessionID,
+    llm_solution,
+    error_timestamp,
+    sessionid_status
+)
+VALUES (
+    :application_name,
+    :error_code,
+    :error_description,
+    :sessionID,
+    
+    :llm_solution,
+    :error_timestamp,
+    :sessionid_status
+    
+)
+RETURNING id;
+ ]]></db:sql>
+			<db:input-parameters><![CDATA[#[{
+  "application_name": vars.incomingPayload.applicationName,
+  "error_code": vars.incomingPayload.code,
+  "error_description": vars.incomingPayload.description,
+  "sessionID": vars.sessionid,
+  "error_timestamp": (vars.incomingPayload.timestamp * 1000) as DateTime {unit: "milliseconds"} as String {format: "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"},
+  
+  "llm_solution": vars.llmSuggestions,
+  "sessionid_status": "active"
+}]]]></db:input-parameters>
+			<db:auto-generated-keys-column-names>
+				<db:auto-generated-keys-column-name value="id" />
+			</db:auto-generated-keys-column-names>
+		</db:insert>
+		<logger level="INFO" doc:name="insertStructualDb" doc:id="eb9f1fd2-f0df-4fb6-9ba0-98b06000bcaa" message='#["Insertion Done in Structural Database"]'/>
+		<ee:transform doc:name="storeDbKey" doc:id="eb1716f6-1d5e-479c-a311-c07cce62e05c" >
+			<ee:message >
+			</ee:message>
+			<ee:variables >
+				<ee:set-variable variableName="id" ><![CDATA[payload[0].id]]></ee:set-variable>
+				<ee:set-variable variableName="llmvar" ><![CDATA[write(vars.llmSuggestions, "application/json")]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="embeddingInput" doc:id="503d90c0-f63c-4eff-9fe0-fe0d88dc0dc5">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	"embed_input":(vars.incomingPayload.code as String) ++ (vars.incomingPayload.description as String) ++ (vars.llmvar as String)
+	
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<ms-vectors:embedding-generate-from-text doc:name="[Embedding] Generate from text" doc:id="b3020345-e441-4cfb-906b-2764c2723eba" config-ref="MuleSoft_Vectors_Connector_Embedding_config" embeddingModelName="google/embeddinggemma-300m">
+			<ms-vectors:inputs><![CDATA[#[[payload.embed_input]]]]></ms-vectors:inputs>
+		</ms-vectors:embedding-generate-from-text>
+		<ee:transform doc:name="embeddingData" doc:id="d30ea1d8-7aef-4a8c-9e34-fd340d13d63e">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "points":[
+  	{
+    id: vars.id as Number,
+    vector: payload.embeddings[0],
+    payload: {
+      "error_code": vars.incomingPayload.code,
+      "error_description": vars.incomingPayload.description
+      
+    }
+  	}
+  ]
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<http:request method="PUT" doc:name="storeInVectorDb" doc:id="600efa26-a3ca-438e-866b-a613eeb6dcde" url="https://3685e7cb-7aa6-4f87-8e9b-d3e8dc657aa9.us-west-1-0.aws.cloud.qdrant.io:6333/collections/error_solutions/points">
+			<http:headers><![CDATA[#[output application/java
+---
+{
+	"api-key" : "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIn0.wnGxORv7F0MVOTW0LKxJb5d0uLUy2SGc6iFFVpx89-U",
+	"Content-Type" : "application/json"
+}]]]></http:headers>
+		</http:request>
+		<logger level="INFO" doc:name="insertVectorDb" doc:id="1ba738ee-12cf-4c88-ae97-fce1edc2c6a7" message='#["Inserted Data into Vector Database"]'/>
+		<ee:transform doc:name="emailPayload" doc:id="1a3e7ed1-b94e-432a-894f-dbe609f12c3d" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "serviceName": vars.incomingPayload.applicationName,
+  "environment": "Non Prod (This value need to change )",
+  "timestamp": vars.incomingPayload.timestamp,
+  "errorType": vars.incomingPayload.code,
+  "errorMessage": vars.incomingPayload.description,
+  "errorId": vars.id ,
+  "sessionId":vars.sessionid,
+  "rootCause": vars.llmSuggestions.rootCause,
+  "solution1": {
+    "instructions": vars.llmSuggestions.solution1.instructions
+},
+  "solution2": {
+    "instructions": vars.llmSuggestions.solution2.instructions
+  },
+  "solution3": {
+    "instructions": vars.llmSuggestions.solution3.instructions
+  }
+ 
+ 
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<flow-ref doc:name="email-subflow" doc:id="e44d19fd-4eba-403f-a538-40abb9479c62" name="email-subflow" />
+	
+</sub-flow>
+</mule>

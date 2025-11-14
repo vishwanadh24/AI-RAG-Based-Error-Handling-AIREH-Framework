@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:db="http://www.mulesoft.org/schema/mule/db" xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+	<db:config name="Database_Config" doc:name="Database Config" doc:id="0defaa29-135c-4fc7-9787-bf685f0f4588" >
+		<db:generic-connection url="jdbc:postgresql://ep-rough-morning-a83eyzld-pooler.eastus2.azure.neon.tech/neondb?sslmode=require&amp;channelBinding=require" driverClassName="org.postgresql.Driver" user="neondb_owner" password="npg_GBH83xUeSPjR"/>
+	</db:config>
+</mule>

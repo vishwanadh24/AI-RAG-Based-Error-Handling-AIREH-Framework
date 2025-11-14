@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:os="http://www.mulesoft.org/schema/mule/os" xmlns:db="http://www.mulesoft.org/schema/mule/db"
+	xmlns:ms-vectors="http://www.mulesoft.org/schema/mule/ms-vectors"
+	xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-properties" xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq" xmlns:elasticsearch="http://www.mulesoft.org/schema/mule/elasticsearch" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/elasticsearch http://www.mulesoft.org/schema/mule/elasticsearch/current/mule-elasticsearch.xsd
+http://www.mulesoft.org/schema/mule/anypoint-mq http://www.mulesoft.org/schema/mule/anypoint-mq/current/mule-anypoint-mq.xsd
+http://www.mulesoft.org/schema/mule/secure-properties http://www.mulesoft.org/schema/mule/secure-properties/current/mule-secure-properties.xsd
+http://www.mulesoft.org/schema/mule/ms-vectors http://www.mulesoft.org/schema/mule/ms-vectors/current/mule-ms-vectors.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+	<http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config" doc:id="08a947a7-d7d7-44f7-b276-b1ecca9bb9c5" >
+		<http:listener-connection host="0.0.0.0" port="8081" />
+	</http:listener-config>
+	<anypoint-mq:config name="Anypoint_MQ_Config" doc:name="Anypoint MQ Config" doc:id="739f076a-50eb-4626-ad5f-28f431a0b981" >
+		<anypoint-mq:connection url="${mq.url}" clientId="${secure::mq.clientid}" clientSecret="${secure::mq.clientsecret}" />
+	</anypoint-mq:config>
+	<configuration-properties doc:name="Configuration properties" doc:id="48c6b40c-5a6e-490e-af65-b99f48576c31" file="config.properties" />
+	<secure-properties:config name="Secure_Properties_Config" doc:name="Secure Properties Config" doc:id="813cf33a-e0ae-43cd-9a01-125a42b91dcf" file="config.properties" key="password" >
+		<secure-properties:encrypt algorithm="Blowfish" />
+	</secure-properties:config>
+	<ms-vectors:store-config name="MuleSoft_Vectors_Connector_Store_config" doc:name="MuleSoft Vectors Connector Store config" doc:id="f62b84d8-11e8-4d09-b847-7712656f710e" >
+		<ms-vectors:ai-search-connection url="https://3685e7cb-7aa6-4f87-8e9b-d3e8dc657aa9.us-west-1-0.aws.cloud.qdrant.io:6333" apiKey="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIn0.wnGxORv7F0MVOTW0LKxJb5d0uLUy2SGc6iFFVpx89-U" />
+	</ms-vectors:store-config>
+	<db:config name="Database_Config" doc:name="Database Config" doc:id="c3c668fb-843e-4649-a739-f6a3f60e966f" >
+		<db:generic-connection url="jdbc:postgresql://ep-rough-morning-a83eyzld-pooler.eastus2.azure.neon.tech/neondb?sslmode=require&amp;channelBinding=require" driverClassName="org.postgresql.Driver" user="neondb_owner" password="npg_GBH83xUeSPjR"/>
+	</db:config>
+</mule>

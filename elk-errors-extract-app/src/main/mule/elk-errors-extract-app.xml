@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:anypoint-mq="http://www.mulesoft.org/schema/mule/anypoint-mq"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd 
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/anypoint-mq http://www.mulesoft.org/schema/mule/anypoint-mq/current/mule-anypoint-mq.xsd">
+	<flow name="active-mqFlow" doc:id="bcac726c-42f4-485e-bfae-d6c9e6024b1f" >
+		<scheduler doc:name="Scheduler" doc:id="728181da-2015-4f23-bdce-38dca36f2d33" >
+			<scheduling-strategy >
+				<fixed-frequency frequency="60" timeUnit="SECONDS"/>
+			</scheduling-strategy>
+		</scheduler>
+		<ee:transform doc:name="elkQuery" doc:id="9a58c395-7c99-4107-9d02-fa5b29b20c98" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+  query: {
+    bool: {
+      must: [
+        { match: { level: "ERROR" } },
+        {
+          range: {
+            "instant.epochSecond": {
+              gte: (now() as Number {unit: "seconds"}) - 60,
+              lte: (now() as Number {unit: "seconds"})
+            }
+          }
+        }
+      ]
+    }
+  }
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<http:request method="POST" doc:name="requestToElk" doc:id="b11243b6-322f-4d1c-8a87-a72bf81945e1" url="https://my-elasticsearch-project-d47172.es.us-east-1.aws.elastic.cloud:443/mule-nonprod-logs/_search">
+			<http:headers ><![CDATA[#[output application/java
+---
+{
+	"Authorization" : "ApiKey SUxXUVJKb0J5bW5qakZRYWxiMU86Mkx6QlRVeUpneWxWM01UbG9LWFZ4QQ",
+	"Content-Type" : "application/json"
+}]]]></http:headers>
+		</http:request>
+		<choice doc:name="checkErrorMessages" doc:id="984e0a40-04d1-44f1-bad2-65164098b331" >
+			<when expression="#[sizeOf(payload.hits.hits) &gt; 0]">
+				<logger level="INFO" doc:name="errorCount" doc:id="170f9cab-22ce-44e4-9df2-9d2fc4a81df6" message='#["error records found from elk, The number of messages=" ++ (sizeOf(payload.hits.hits) as String)]'/>
+				<ee:transform doc:name="errorRecordsMapping" doc:id="a90cc042-1218-436d-b224-325f7c6eec7a">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload.hits.hits map (item) -> {
+        applicationName: (read(item."_source".message, "application/json")).applicationName,
+        correlationId: (read(item."_source".message, "application/json")).correlationId,
+        code: (read(item."_source".message, "application/json")).code,
+        description: (read(item."_source".message, "application/json")).description,
+        timestamp: item."_source".instant.epochSecond
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+				<foreach doc:name="For Each" doc:id="e34826b4-9d60-4c1e-9054-fc6d7af6a4fe">
+			<try doc:name="Try" doc:id="367886fd-9a21-4a05-8681-1f8a573f2260" >
+						<idempotent-message-validator doc:name="Idempotent Message Validator" doc:id="95372d65-2b75-448c-a9ec-a98489901904" idExpression="#[(payload.description) ++ (payload.applicationName)]" objectStore="Object_store"/>
+						<error-handler >
+							<on-error-continue enableNotifications="true" logException="true" doc:name="On Error Continue" doc:id="2af3fd22-1445-42cd-bfb7-820b152c29e7" type="ANY">
+								<set-variable value='#[true]' doc:name="setDuplicateError" doc:id="6924c40d-064d-49b0-bfe4-456d90391b3f" variableName="dublicateError"/>
+							</on-error-continue>
+						</error-handler>
+					</try>
+					<choice doc:name="Choice" doc:id="c7fa5384-45bd-4a80-a268-73a02a947e91" >
+						<when expression="#[vars.dublicateError == true]">
+							<logger level="INFO" doc:name="duplicateMessage" doc:id="18ff912c-6789-4b57-bf3d-226520792cc9" message='#["duplicate message = " ++ (payload.description)]' />
+							<remove-variable doc:name="removeDuplicateError" doc:id="8d00ceeb-c06e-4cd8-a6c7-684c4c960371" variableName="dublicateError"/>
+						</when>
+						<otherwise >
+							<logger level="INFO" doc:name="beforSendingMq" doc:id="41be0d20-efc1-4333-9a21-9a7ceae3a77d" message='#["before sending to anypoint mq" ++ write(payload, "application/json")]' />
+							<anypoint-mq:publish doc:name="publishIntoQueue" doc:id="d82dc9a9-3787-480e-b3ad-136431f11f2b" config-ref="Anypoint_MQ_Config" destination='#["MULESOFT-NONPROD-ERROR-LOGS-RAG"]'/>
+							<logger level="INFO" doc:name="afterSendingMq" doc:id="0276408b-edef-4f29-b128-b74a3134b08f" message='#["message published succesfully"]' />
+						
+</otherwise>
+					</choice>
+		</foreach>
+			</when>
+			<otherwise >
+				<logger level="INFO" doc:name="noErrorMessages" doc:id="38d7e36b-8a15-4e73-9ce4-d0634cf789b8" message='#["no error records found from elk, No further action needed"]'/>
+			</otherwise>
+		</choice>
+	</flow>
+	</mule>

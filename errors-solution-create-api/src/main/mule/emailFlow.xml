@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
+	<sub-flow name="email-subflow" doc:id="9c55b81c-254c-4295-9df6-99d905ef0ab8" >
+		<http:request method="POST" doc:name="emailNotification" doc:id="fcc61633-c3e2-4a2c-b9a2-12dd41eb1c03" url="https://llmsuggestions-email-report-7m6sb.rajrd4-1.usa-e1.cloudhub.io/send-error-email" />
+	</sub-flow>
+</mule>

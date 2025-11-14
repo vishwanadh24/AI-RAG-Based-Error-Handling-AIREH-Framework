@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:ms-vectors="http://www.mulesoft.org/schema/mule/ms-vectors" xmlns:db="http://www.mulesoft.org/schema/mule/db"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+http://www.mulesoft.org/schema/mule/ms-vectors http://www.mulesoft.org/schema/mule/ms-vectors/current/mule-ms-vectors.xsd">
+	<flow name="update-vectorFlow" doc:id="38517587-3d8f-47a9-bcac-67d20630f6e0" >
+		<http:listener doc:name="Listener" doc:id="bc36a1ef-f102-4375-bef6-2591e37213aa" config-ref="HTTP_Listener_config" path="/submitopssolution">
+			<http:error-response statusCode="#[vars.httpStatusCode]" />
+		</http:listener>
+		<logger level="INFO" doc:name="receivedResponse" doc:id="58d55b37-b38b-41bc-9ab3-5a74b51d2c8d" message='#["received ops team response checking session id"]'/>
+		<set-variable value="#[payload]" doc:name="storePayload" doc:id="ad34458b-bf15-4bbe-8758-c65eec4f9f69" variableName="orginalPayload"/>
+		<db:select doc:name="selectSessionId" doc:id="b2d49808-a8f2-4b9c-92fa-44ecb521546e" config-ref="Database_Config">
+			<db:sql ><![CDATA[SELECT sessionid_status from errorsolutiontable where id=:id]]></db:sql>
+			<db:input-parameters ><![CDATA[#[{
+	"id": payload.errorId
+}]]]></db:input-parameters>
+		</db:select>
+		<choice doc:name="checkSessionIds" doc:id="6dcbc11d-d101-40af-9a69-ec70ac55a995" >
+			<when expression='#[payload[0].sessionid_status == "active"]'>
+				<logger level="INFO" doc:name="activeSessionId" doc:id="0df06b41-122b-4df0-b50f-3c65093fd345" message='#["session id is active"]'/>
+				<flow-ref doc:name="update-opsteamresponse" doc:id="950e5688-78b4-40f7-819a-0736f11a6655" name="update-opsteamresponse" />
+			</when>
+			<otherwise >
+				<logger level="INFO" doc:name="inActiveSessionId" doc:id="3c0102f6-2323-4e56-a1ae-b241c2b77ec9" message='#["session id is inactive"]' />
+				<ee:transform doc:name="sessionIdExpired" doc:id="120b10a9-9d83-479a-b0ae-531bb336f7c5" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+  error: "Session Expired",
+  status: "inactive",
+  message: "Your session has expired"
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatusCode" ><![CDATA[404]]></ee:set-variable>
+					</ee:variables>
+				
+</ee:transform>
+				<raise-error doc:name="send404Error" doc:id="cb90ceab-7ac0-431e-a5dc-07620b647130" type="CUSTOM:ERROR" description='"session expired"'/>
+			
+</otherwise>
+		</choice>
+	</flow>
+	<sub-flow name="update-opsteamresponse" doc:id="398abe09-cfa2-4d44-9579-e3b6067687cb" >
+		<choice doc:name="Choice" doc:id="ac9eb569-41c5-49f3-a996-ba1e740e7072" >
+			<when expression="#[attributes.method == 'OPTIONS']" >
+				<ee:transform doc:name="Transform Message" doc:id="cfd06e43-be64-4281-a9aa-a34eecc140db" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+	"msg":"success"
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[200]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<otherwise >
+				<ee:transform doc:name="storeIdSolution" doc:id="9bad7d67-f8bb-4f5d-a9e8-a795abe08273" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[vars.orginalPayload]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="recordId" ><![CDATA[vars.orginalPayload.errorId as Number]]></ee:set-variable>
+						<ee:set-variable variableName="customSolution" ><![CDATA[vars.orginalPayload.customSolution default null]]></ee:set-variable>
+						<ee:set-variable variableName="solutionTimestamp" ><![CDATA[vars.orginalPayload.solutionTimestamp]]></ee:set-variable>
+						<ee:set-variable variableName="solid" ><![CDATA[vars.orginalPayload.solutionId default null]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<choice doc:name="checkCustomSolutonOrLlmSolution" doc:id="7f6ce16c-c7cb-4818-8eae-c948066aff8f">
+					<when expression="#[vars.orginalPayload.customSolution  == null]">
+						<logger level="INFO" doc:name="suggestedSolution" doc:id="509aa5fd-c6fd-4933-9074-3cfb4fb2bf7b" message='#["ops team selected llm suggested solutions"]' />
+						<db:select doc:name="selectRecord" doc:id="82dafc14-c3c2-425f-ad8b-19b386e843d5" config-ref="Database_Config">
+							<db:sql><![CDATA[SELECT error_code,error_description,llm_solution FROM errorsolutiontable WHERE id = :id]]></db:sql>
+							<db:input-parameters><![CDATA[#[{
+	id: vars.recordId
+}]]]></db:input-parameters>
+						</db:select>
+						<ee:transform doc:name="Transform Message" doc:id="72cfc045-18ff-4afb-8e9b-168f65aa4cf7">
+							<ee:message>
+								<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+							</ee:message>
+						</ee:transform>
+						<ee:transform doc:name="Transform Message1" doc:id="4829fda5-5662-4b63-a70f-b9a90feea6d5">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="customSolution"><![CDATA[%dw 2.0
+output application/json
+
+var solutionKey = "solution" ++ vars.solid  // Creates "solution1"
+
+fun extractSolution(text: String, solutionNum: String) = do {
+    var pattern = solutionNum ++ "=\\{([^}]+(?:\\{[^}]*\\}[^}]*)*)\\}"
+    var matches = text scan pattern
+    ---
+    if (!isEmpty(matches)) 
+        matches[0][1] 
+    else null
+}
+
+fun parseSolutionContent(content: String) = 
+    if (content == null) null
+    else {
+        instructions: (content scan /instructions=([^,]+(?:,(?![a-zA-Z]+=)[^,]+)*)/)[0][1] default null,
+        target: (content scan /target=([^,]+)/)[0][1] default null,
+        risk: (content scan /risk=([^,}]+)/)[0][1] default null,
+        runtimeRestartRequired: (content scan /runtimeRestartRequired=([^,}]+)/)[0][1] default null,
+        dataRisk: (content scan /dataRisk=([^,}]+)/)[0][1] default null,
+        rollbackProcedure: (content scan /rollbackProcedure=([^,}]+)/)[0][1] default null,
+        validation: (content scan /validation=([^}]+)/)[0][1] default null
+    }
+---
+((payload map (item) -> {
+    error_code: item.error_code,
+    error_description: item.error_description,
+    solutions: {
+        solution1: parseSolutionContent(extractSolution(item.llm_solution, "solution1")),
+        solution2: parseSolutionContent(extractSolution(item.llm_solution, "solution2")),
+        solution3: parseSolutionContent(extractSolution(item.llm_solution, "solution3"))
+    }
+})[0].solutions)[solutionKey].instructions  // Use bracket notation with the dynamic key]]></ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+					</when>
+					<otherwise>
+						<logger level="INFO" doc:name="customSolutionResponse" doc:id="5fad9958-e916-46e0-9eac-799e15154bd6" message='#["ops team responded with custom solution"]' />
+					</otherwise>
+				</choice>
+				<db:update doc:name="updateOpsSolution" doc:id="07cdc49c-b319-4a9f-a3e8-02fc883425bc" config-ref="Database_Config" >
+					<db:sql ><![CDATA[UPDATE errorsolutiontable
+SET 
+    ops_solution = :ops_solution,
+    ops_solution_timestamp = :solutionTimestamp,
+    sessionid_status = :sessionid_status
+WHERE id = :id;
+]]></db:sql>
+					<db:input-parameters ><![CDATA[#[{
+	id:vars.recordId,
+	ops_solution: vars.customSolution,
+	solutionTimestamp:vars.solutionTimestamp,
+	sessionid_status: "inactive"
+}]]]></db:input-parameters>
+				</db:update>
+				<logger level="INFO" doc:name="updateOpsTeam" doc:id="0b6e828d-1d5d-4b6c-b3e8-d6f87d49ea4b" message='#["updated ops team reponse in structual database and update session id to inactive"]' />
+				<db:select doc:name="selectRecord" doc:id="cb5eff72-104b-43b9-990d-0afaa6ec2768" config-ref="Database_Config" >
+					<db:sql ><![CDATA[SELECT application_name,error_code,error_description,ops_solution,llm_solution FROM errorsolutiontable WHERE id = :id]]></db:sql>
+					<db:input-parameters ><![CDATA[#[{
+	id: vars.recordId
+}]]]></db:input-parameters>
+				</db:select>
+				<ee:transform doc:name="embeddingInput" doc:id="504016fc-1ec9-4cc8-a4b2-6e7cef93d1fa" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    "embed_input": 
+        (payload[0].error_code as String) ++ " " ++
+        (payload[0].error_description as String) ++ " ." ++
+        "Custom solution by operation team: " ++ (payload[0].ops_solution as String) ++ " ." ++
+        "LLM solution: " ++ (payload[0].llm_solution as String)
+}
+]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="error_code" ><![CDATA[payload[0].error_code]]></ee:set-variable>
+						<ee:set-variable variableName="error_description" ><![CDATA[payload[0].error_description ]]></ee:set-variable>
+						<ee:set-variable variableName="application_name" ><![CDATA[payload[0].application_name]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<ms-vectors:embedding-generate-from-text embeddingModelName="google/embeddinggemma-300m" doc:name="[Embedding] Generate from text" doc:id="2656d103-85c2-4afd-99cc-c9cca4012b63" config-ref="MuleSoft_Vectors_Connector_Embedding_config" >
+					<ms-vectors:inputs ><![CDATA[#[[payload.embed_input]]]]></ms-vectors:inputs>
+				</ms-vectors:embedding-generate-from-text>
+				<ee:transform doc:name="vectorDbInputData" doc:id="6bf72322-4fa6-4a4c-aaf2-72d22bc126cf" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+  "points": [
+    {
+      id: vars.recordId as Number,
+      vector: payload.embeddings[0],
+      payload: {
+      	"error_code": vars.error_code,
+      	"error_description": vars.error_description
+      }
+    }
+  ]
+}]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<http:request method="PUT" doc:name="updateVectorDb" doc:id="6497125f-5f20-4832-866b-1c309bfa9dd8" url="https://3685e7cb-7aa6-4f87-8e9b-d3e8dc657aa9.us-west-1-0.aws.cloud.qdrant.io:6333/collections/error_solutions/points" >
+					<http:headers ><![CDATA[#[output application/java
+---
+{
+	"api-key" : "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIn0.wnGxORv7F0MVOTW0LKxJb5d0uLUy2SGc6iFFVpx89-U",
+	"Content-Type" : "application/json"
+}]]]></http:headers>
+				</http:request>
+				<logger level="INFO" doc:name="vectorUpdate" doc:id="48ffbe12-ca46-4ae8-92a3-230f29a6d4de" message='#["vector database updated succesfully with ops team solution"]' />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+</mule>
